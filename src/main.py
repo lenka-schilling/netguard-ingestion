@@ -9,7 +9,7 @@ from src.extractor import extract_flows
 from src.models import Flow
 from src.pipeline import run_detection_worker, run_flows
 from src.messages import DetectionResults
-from src.persistor import run_flow_persister
+from src.persister import run_flow_persister
 
 logger = logging.getLogger("NetGuard.Main")
 

@@ -77,7 +77,7 @@ def update_config_file(path: Path, section: dict, source: str, with_groups: bool
 def load_flows(path: str) -> list:
     if path.lower().endswith((".pcap", ".pcapng", ".trace", ".cap")):
         from src.extractor import extract_flows
-        flows = extract_flows(path)
+        flows = list(extract_flows(path))
     else:
         with open(path, encoding="utf-8") as f:
             flows = [json.loads(line) for line in f if line.strip()]

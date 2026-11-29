@@ -68,7 +68,7 @@ def run_detection_worker(
     block_ms: int = 500,
     on_alerts: Optional[Callable[[list[DetectionResults]], None]] = None,
 ) -> list[DetectionResults]:
-    """Konsumuje WindowFeatures z brokera, uruchamia detekcję, publikuje DetectionResults i wywołuje on_alerts."""
+    """Konsumuje Flow z brokera, uruchamia detekcję, publikuje DetectionResults i wywołuje on_alerts."""
     cfg = config or load_config()
     b = broker or RedisStreamBroker()
     processors = [WindowProcessor.from_config(k, cfg.windows) for k in ("src_ip", "dst_ip")]
