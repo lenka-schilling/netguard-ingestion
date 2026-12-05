@@ -66,8 +66,9 @@ def _latency_ms(ingested_at, now):
 
 
 class AlertService:
-    def __init__(self, cfg: AlertConfig):
+    def __init__(self, cfg: AlertConfig, keep_history: bool = True):
         self.cfg = cfg
+        self.keep_history = keep_history
         self._active = {}
         self._results = {}
 
@@ -93,7 +94,8 @@ class AlertService:
             else:
                 act.add(raw)
             det = self._build(act)
-            self._results[act.detection_id] = det
+            if self.keep_history:
+                self._results[act.detection_id] = det
             touched[act.detection_id] = det
         if raws:
             self._expire(max(r.window_end for r in raws))

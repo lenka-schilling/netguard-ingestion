@@ -4,12 +4,15 @@ from src.models import Flow
 from src import persister
 
 class FakeBroker:
-    def __init__(self, batches, empty_delay_s: float = 0.0):
+    def __init__(self, batches, empty_delay_s: float = 0.0, pending_batches=None):
         self._batches = list(batches)
+        self._pending = list(pending_batches or [])
         self._empty_delay_s = empty_delay_s
         self.acked = []
 
-    def consume_models(self, stream, model_cls, group, consumer, count, block_ms):
+    def consume_models(self, stream, model_cls, group, consumer, count, block_ms=500, pending=False):
+        if pending:
+            return self._pending.pop(0) if self._pending else []
         if self._batches:
             batch = self._batches.pop(0)
             if not batch and self._empty_delay_s > 0:
@@ -66,3 +69,19 @@ def test_persister_flushes_partial_batch_after_interval(monkeypatch):
     assert saved_batches[0][0]["flow_id"] == "f10"
     assert broker.acked[0][2] == "10-0"
 
+
+def test_persister_recovers_pending_leftovers_on_startup(monkeypatch):
+    saved_batches = []
+    monkeypatch.setattr(persister, "save_flows", lambda flows: saved_batches.append(list(flows)))
+
+    broker = FakeBroker(
+        batches=[],
+        pending_batches=[[("0-1", _mk_flow("f_old"))]],
+    )
+
+    with pytest.raises(StopIteration):
+        persister.run_flow_persister(broker=broker, batch_size=500)
+
+    assert len(saved_batches) == 1
+    assert saved_batches[0][0]["flow_id"] == "f_old"
+    assert [mid for _, _, mid in broker.acked] == ["0-1"]

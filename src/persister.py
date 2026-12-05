@@ -24,6 +24,16 @@ def run_flow_persister(
     logger.info("Flow Persister listening on stream '%s' (group='%s')...", stream, group)
 
     while True:
+        leftovers = list(
+            b.consume_models(stream=stream, model_cls=Flow, group=group, consumer=consumer_name, count=batch_size, pending=True)
+        )
+        if not leftovers:
+            break
+        save_flows([f.to_dict() for _, f in leftovers])
+        for mid, _ in leftovers:
+            b.ack(stream, group, mid)
+
+    while True:
         items = list(
             b.consume_models(
                 stream=stream,

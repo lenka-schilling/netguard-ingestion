@@ -94,3 +94,19 @@ def test_extract_flows_valid_pcap():
 def test_extract_flows_missing_file_yields_nothing():
     flows = list(extract_flows("data/file_does_not_exist.pcap"))
     assert flows == []
+
+def test_extract_flows_orders_output_by_end_timestamp_and_evicts_when_full(tmp_path):
+    pcap_path = _write_pcap(
+        tmp_path / "order.pcap",
+        [
+            (100.0, _build_tcp_frame("10.0.0.1", "10.0.0.2", 1111, 80, dpkt.tcp.TH_SYN)),
+            (100.2, _build_tcp_frame("10.0.0.3", "10.0.0.4", 2222, 80, dpkt.tcp.TH_RST)),
+            (100.5, _build_tcp_frame("10.0.0.1", "10.0.0.2", 1111, 80, dpkt.tcp.TH_ACK)),
+        ],
+    )
+
+    flows = list(extract_flows(pcap_path, idle_timeout_s=1.0))
+
+    assert len(flows) == 2
+    assert [fl["end_timestamp"] for fl in flows] == [100.2, 100.5]
+    assert all(fl["ingested_at"] for fl in flows)

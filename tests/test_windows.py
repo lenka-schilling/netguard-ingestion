@@ -113,7 +113,7 @@ def test_same_flow_id_is_accepted_again_after_ttl():
     f = mk(1000.0)
     p.add(f)
     p.add(mk(1100.0))
-    p.add(dict(f, start_timestamp=1101.0))
+    p.add(dict(f, start_timestamp=1101.0, end_timestamp=1101.0))
     assert p.duplicates == 0 and p.processed == 3
 
 def test_dedup_memory_is_bounded():
@@ -141,3 +141,12 @@ def test_keys_are_counted_independently():
     res = run(WindowProcessor("src_ip"), flows)
     assert pick(res, "10.0.0.1", 1, 1001.0).features["unique_dst_ports"] == 2
     assert pick(res, "10.0.0.2", 1, 1001.0).features["unique_dst_ports"] == 1
+
+def test_long_flow_uses_end_timestamp_and_is_not_dropped_as_late():
+    wp = WindowProcessor("src_ip", window_sizes=(10,), lateness_s=2)
+
+    wp.add({"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": 80, "start_timestamp": 1020.0, "end_timestamp": 1020.0})
+    wp.add({"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": 443, "start_timestamp": 1000.0, "end_timestamp": 1021.0})
+
+    assert wp.late == 0
+    assert wp.processed == 2

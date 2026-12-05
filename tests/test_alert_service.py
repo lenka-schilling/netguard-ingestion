@@ -58,3 +58,10 @@ def test_brute_force_separates_alerts_by_destination():
     ])
 
     assert len(svc.detections) == 2
+
+def test_alert_service_without_history_does_not_retain_detections():
+    svc = AlertService(_cfg(), keep_history=False)
+    returned = svc.process([_raw(end=1010.0)])
+
+    assert len(returned) == 1
+    assert svc.detections == []

@@ -3,6 +3,9 @@ import logging
 import socket
 import json
 import sys
+import heapq
+import itertools
+from datetime import datetime, timezone
 from typing import Iterator
 from src.importer import load_pcap_file
 from src.models import Flow
@@ -13,6 +16,8 @@ TCP_FLAG_NAMES = (
     (dpkt.tcp.TH_SYN, "SYN"), (dpkt.tcp.TH_ACK, "ACK"), (dpkt.tcp.TH_FIN, "FIN"),
     (dpkt.tcp.TH_RST, "RST"), (dpkt.tcp.TH_PUSH, "PSH"), (dpkt.tcp.TH_URG, "URG"),
 )
+
+SWEEP_INTERVAL_S = 1.0
 
 def inet_to_str(inet):
     """Converts a binary IP address to a string format with validation."""
@@ -39,6 +44,7 @@ def _finalize_flow(key, flows: dict, flow_flags: dict) -> dict:
     flow_obj = flows.pop(key)
     mask = flow_flags.pop(key, 0)
     flow_obj.tcp_flags = flags_to_str(mask)
+    flow_obj.ingested_at = datetime.now(timezone.utc).isoformat()
     return flow_obj.to_dict()
 
 def extract_flows(file_path: str, idle_timeout_s: float = 1.0, max_active_flows: int = 50_000) -> Iterator[dict]:
@@ -52,6 +58,20 @@ def extract_flows(file_path: str, idle_timeout_s: float = 1.0, max_active_flows:
 
     flows: dict = {}
     flow_flags: dict = {}
+    ready: list = []
+    seq = itertools.count()
+    horizon = idle_timeout_s + SWEEP_INTERVAL_S
+    watermark = None
+
+    def finish(key):
+        d = _finalize_flow(key, flows, flow_flags)
+        heapq.heappush(ready, (d["end_timestamp"], next(seq), d))
+
+    def drain(limit):
+        nonlocal emitted_count
+        while ready and (limit is None or ready[0][0] <= limit):
+            emitted_count += 1
+            yield heapq.heappop(ready)[2]
     corrupted_packets = 0
     invalid_records = 0
     emitted_count = 0
@@ -116,17 +136,19 @@ def extract_flows(file_path: str, idle_timeout_s: float = 1.0, max_active_flows:
                 logger.debug(f"Invalid record dropped: src={src_ip}, dst={dst_ip}, ports=({src_port}, {dst_port})")
                 continue
 
+            if watermark is None or timestamp > watermark:
+                watermark = timestamp
             if last_sweep_ts is None:
                 last_sweep_ts = timestamp
-            elif (timestamp - last_sweep_ts) >= 1.0 or len(flows) > max_active_flows:
-                expired_keys = [
-                    k for k, f in flows.items()
-                    if (timestamp - f.end_timestamp) >= idle_timeout_s
-                ]
-                for k in expired_keys:
-                    emitted_count += 1
-                    yield _finalize_flow(k, flows, flow_flags)
+            elif (timestamp - last_sweep_ts) >= SWEEP_INTERVAL_S:
+                for k in [k for k, f in flows.items() if (timestamp - f.end_timestamp) >= idle_timeout_s]:
+                    finish(k)
+                if len(flows) > max_active_flows:
+                    n_evict = len(flows) - max_active_flows + max_active_flows // 10
+                    for k in heapq.nsmallest(n_evict, flows, key=lambda k: flows[k].end_timestamp):
+                        finish(k)
                 last_sweep_ts = timestamp
+                yield from drain(watermark - horizon)
 
             a, b = (src_ip, src_port), (dst_ip, dst_port)
             flow_key = (protocol,) + tuple(sorted((a,b)))
@@ -151,12 +173,11 @@ def extract_flows(file_path: str, idle_timeout_s: float = 1.0, max_active_flows:
             flow_flags[flow_key] = flow_flags.get(flow_key, 0) | flags
 
             if protocol == "TCP" and (flags & dpkt.tcp.TH_RST):
-                emitted_count += 1
-                yield _finalize_flow(flow_key, flows, flow_flags)
+                finish(flow_key)
 
     for k in list(flows.keys()):
-        emitted_count += 1
-        yield _finalize_flow(k, flows, flow_flags)
+        finish(k)
+    yield from drain(None)
 
     logger.info(
         f"Extraction finished successfully. "

@@ -1,16 +1,35 @@
+x-app: &app
+  build: .
+  restart: unless-stopped
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-netguard}:${POSTGRES_PASSWORD:?ustaw POSTGRES_PASSWORD w .env}@db:5432/${POSTGRES_DB:-netguard}
+    REDIS_URL: redis://redis:6379/0
+    NETGUARD_SHARDS: "2"
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
 services:
   db:
     image: postgres:15-alpine
     container_name: netguard_db
     restart: always
     environment:
-      POSTGRES_USER: netguard
-      POSTGRES_PASSWORD: netguard
-      POSTGRES_DB: netguard
+      POSTGRES_USER: ${POSTGRES_USER:-netguard}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-netguard}
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-netguard} -d ${POSTGRES_DB:-netguard}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   redis:
     image: redis:7-alpine
@@ -26,6 +45,40 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+
+  worker-src-0:
+    <<: *app
+    command: ["python", "-m", "src.main", "--worker", "--role", "src", "--shard", "0", "--consumer-name", "worker-src-0"]
+  worker-src-1:
+    <<: *app
+    command: ["python", "-m", "src.main", "--worker", "--role", "src", "--shard", "1", "--consumer-name", "worker-src-1"]
+  worker-dst-0:
+    <<: *app
+    command: ["python", "-m", "src.main", "--worker", "--role", "dst", "--shard", "0", "--consumer-name", "worker-dst-0"]
+  worker-dst-1:
+    <<: *app
+    command: ["python", "-m", "src.main", "--worker", "--role", "dst", "--shard", "1", "--consumer-name", "worker-src-1"]
+
+  persister-0:
+    <<: *app
+    command: ["python", "-m", "src.main", "--persister", "--shard", "0", "--consumer-name", "persister-0"]
+  persister-1:
+    <<: *app
+    command: ["python", "-m", "src.main", "--persister", "--shard", "1", "--consumer-name", "persister-1"]
+
+  api:
+    <<: *app
+    ports:
+      - "8000:8000"
+
+  producer:
+    <<: *app
+    profiles: ["tools"]
+    restart: "no"
+    entrypoint: ["python", "-m", "src.main"]
+    command: ["/data/http.cap"]
+    volumes:
+      - ./data:/data:ro
 
 volumes:
   postgres_data:

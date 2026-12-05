@@ -78,7 +78,7 @@ class WindowProcessor:
         elif hasattr(flow, "model_dump"):
             flow = flow.model_dump()
 
-        ts = flow["start_timestamp"]
+        ts = flow.get("end_timestamp", flow["start_timestamp"])
         sec = math.floor(ts)
         if self._next is None:
             self._next = sec

@@ -2,6 +2,7 @@ import logging
 import os
 from datetime import datetime, timezone
 from typing import Optional
+from dotenv import load_dotenv
 
 from sqlalchemy import JSON, Column, Float, Integer, String, Text, create_engine, func
 from sqlalchemy.orm import declarative_base, sessionmaker
@@ -13,10 +14,8 @@ logger = logging.getLogger("NetGuard.Database")
 
 # Connection string matching your docker-compose.yml settings:
 # postgresql://<user>:<password>@<host>:<port>/<database_name>
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "postgresql+pg8000://netguard:netguard@localhost:5432/netguard",
-)
+load_dotenv()
+DATABASE_URL = os.environ["DATABASE_URL"]
 
 engine = create_engine(DATABASE_URL)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -89,10 +88,16 @@ class ConfigRecord(Base):
     saved_at = Column(String, primary_key=True)
     data = Column(JSON, nullable=False)
 
+_initialized_engine = None
+
 
 def init_db() -> None:
     """Creates the 'alerts', 'flows' and 'configuration' tables in PostgreSQL if they do not exist yet."""
+    global _initialized_engine
+    if _initialized_engine is engine:
+        return
     Base.metadata.create_all(bind=engine)
+    _initialized_engine = engine
     logger.info("Database initialized (tables 'alerts', 'flows', 'configuration' ready).")
 
 
@@ -133,8 +138,14 @@ def _normalize_flow(flow) -> dict:
             data["duration"] = max(0.0, float(end) - float(start))
         else:
             data["duration"] = 0.0
-    return data
+    return data  
 
+def _dialect_insert():
+    if engine.dialect.name == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
+    else:
+        from sqlalchemy.dialects.sqlite import insert
+    return insert
 
 def save_flows(flows) -> int:
     """Saves extracted or simulated flows (dicts, Flow or SimulatedFlow) into PostgreSQL."""
@@ -144,10 +155,13 @@ def save_flows(flows) -> int:
 
     init_db()
     columns = [c.name for c in FlowRecord.__table__.columns]
+    rows = []
+    for flow in flow_list:
+        data = _normalize_flow(flow)
+        rows.append({c: data.get(c) for c in columns})
+    insert = _dialect_insert()
     with SessionLocal() as session:
-        for flow in flow_list:
-            data = _normalize_flow(flow)
-            session.merge(FlowRecord(**{c: data.get(c) for c in columns}))
+        session.execute(insert(FlowRecord.__table__).on_conflict_do_nothing(), rows)
         session.commit()
 
     logger.info("Saved %d flow(s) to PostgreSQL.", len(flow_list))
