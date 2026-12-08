@@ -3,12 +3,15 @@ import logging
 import os
 import threading
 import time
+import hashlib
+import secrets
 from collections import defaultdict, deque
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Path as FastAPIPath, Query, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Path as FastAPIPath, Query, Request, Security, status
+from fastapi.security import APIKeyHeader
 from fastapi.responses import FileResponse, JSONResponse
 
 from src.database import get_alert_by_id, get_alerts, get_flows_for_alert, get_traffic_stats, init_db
@@ -21,6 +24,9 @@ sec_logger = logging.getLogger("NetGuard.API.Security")
 
 VALID_SEVERITIES = {s.value for s in Severity}
 VALID_TYPES = {t.value for t in DetectionType}
+
+api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+admin_key_header = APIKeyHeader(name="X-Admin-Key", auto_error=False)
 
 class RateLimiter:
     """Prosty limiter zapytań w oknie 60 s per identyfikator klienta."""
@@ -54,7 +60,8 @@ app = FastAPI(
 
 def _client_id(request: Request, x_api_key: Optional[str]) -> str:
     if x_api_key:
-        return f"key:{x_api_key[:8]}"
+        digest = hashlib.sha256(x_api_key.encode("utf-8")).hexdigest()[:12]
+        return f"key:{digest}"
     host = request.client.host if request.client else "unknown"
     return f"ip:{host}"
 
@@ -64,7 +71,7 @@ async def abuse_protection_middleware(request: Request, call_next):
     if request.url.path == "/dashboard":
         return await call_next(request)
 
-    api_key = request.headers.get("x-api-key")
+    api_key = request.headers.get("x-api-key") or request.headers.get("x-admin-key")
     cid = _client_id(request, api_key)
     allowed, retry_after = rate_limiter.check(cid)
     if not allowed:
@@ -83,15 +90,19 @@ async def abuse_protection_middleware(request: Request, call_next):
         sec_logger.exception("Unhandled API error on path=%s client=%s", request.url.path, cid)
         raise
 
+def _matches_any(provided: str, keys: list[str]) -> bool:
+    return any(secrets.compare_digest(provided, k) for k in keys if k)
+
+
 def _require_user_auth(
     request: Request,
-    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+    x_api_key: Optional[str] = Security(api_key_header),
 ) -> str:
     user_key = os.getenv("NETGUARD_USER_KEY", "").strip()
     admin_key = os.getenv("NETGUARD_ADMIN_KEY", "").strip()
     require_auth = os.getenv("NETGUARD_REQUIRE_USER_AUTH", "false").lower() in ("1", "true", "yes")
 
-    valid_keys = {k for k in (user_key, admin_key) if k}
+    valid_keys = [k for k in (user_key, admin_key) if k]
     if not require_auth and not user_key:
         return "user"
 
@@ -102,7 +113,7 @@ def _require_user_auth(
             detail="Authentication is not configured.",
         )
 
-    if not x_api_key or x_api_key not in valid_keys:
+    if not x_api_key or not _matches_any(x_api_key, valid_keys):
         host = request.client.host if request.client else "unknown"
         sec_logger.warning("Unauthorized user API access attempt from ip=%s path=%s", host, request.url.path)
         raise HTTPException(
@@ -111,12 +122,13 @@ def _require_user_auth(
             headers={"WWW-Authenticate": "ApiKey"},
         )
 
-    return "admin" if (admin_key and x_api_key == admin_key) else "user"
+    return "admin" if (admin_key and secrets.compare_digest(x_api_key, admin_key)) else "user"
+
 
 def _require_admin_auth(
     request: Request,
-    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
-    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+    x_admin_key: Optional[str] = Security(admin_key_header),
+    x_api_key: Optional[str] = Security(api_key_header),
 ) -> str:
     admin_key = os.getenv("NETGUARD_ADMIN_KEY", "").strip()
     provided = x_admin_key or x_api_key
@@ -129,7 +141,15 @@ def _require_admin_auth(
             detail="Administrative authentication is not configured.",
         )
 
-    if not provided or provided != admin_key:
+    if not provided:
+        sec_logger.warning("Unauthenticated admin access attempt from ip=%s path=%s", host, request.url.path)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing administrator credentials.",
+            headers={"WWW-Authenticate": "ApiKey"},
+        )
+
+    if not secrets.compare_digest(provided, admin_key):
         sec_logger.warning("Forbidden admin access attempt from ip=%s path=%s", host, request.url.path)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

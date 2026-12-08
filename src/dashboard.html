@@ -45,10 +45,20 @@
     .detail-item { padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
     .detail-item .label { font-size: 11px; color: #59636e; text-transform: uppercase; }
     .detail-item .val { font-size: 14px; font-weight: 600; margin-top: 2px; color: #1f2328; word-break: break-all; }
+    .auth-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px;
+                padding: 10px 14px; background: #fff; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
+    .auth-bar input { padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; font-size: 13px; min-width: 220px; }
   </style>
 </head>
 <body>
   <h1>NetGuard — network monitoring</h1>
+  <form id="authForm" class="auth-bar">
+    <label for="apiKeyInput"><strong>API Key (optional):</strong></label>
+    <input type="password" id="apiKeyInput" placeholder="Enter X-API-Key if auth is enabled" autocomplete="off">
+    <button type="submit" class="btn">Save key</button>
+    <button type="button" id="clearApiKey" class="btn secondary">Clear</button>
+    <span id="authStatus" class="muted"></span>
+  </form>
   <p id="error"></p>
 
   <!-- Monitorowanie ruchu i statystyki (F12, UC01) -->
@@ -192,6 +202,50 @@
 
     let selectedAlertId = null;
 
+    const API_KEY_STORAGE = "netguard_api_key";
+
+    function getApiKey() {
+      return sessionStorage.getItem(API_KEY_STORAGE) || "";
+    }
+
+    function updateAuthStatus() {
+      document.getElementById("authStatus").textContent = getApiKey()
+        ? "API key active for this browser tab."
+        : "No API key set (open mode).";
+    }
+
+    function apiFetch(url) {
+      const headers = {};
+      const key = getApiKey();
+      if (key) headers["X-API-Key"] = key;
+      return fetch(url, { headers });
+    }
+
+    function formatHttpError(res) {
+      if (res.status === 401) return "HTTP 401 — authentication required. Enter a valid API key above.";
+      if (res.status === 429) return "HTTP 429 — rate limit exceeded. Please wait a moment.";
+      return `HTTP ${res.status}`;
+    }
+
+    document.getElementById("apiKeyInput").value = getApiKey();
+    updateAuthStatus();
+
+    document.getElementById("authForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const val = document.getElementById("apiKeyInput").value.trim();
+      if (val) sessionStorage.setItem(API_KEY_STORAGE, val);
+      else sessionStorage.removeItem(API_KEY_STORAGE);
+      updateAuthStatus();
+      refresh();
+    });
+
+    document.getElementById("clearApiKey").addEventListener("click", () => {
+      sessionStorage.removeItem(API_KEY_STORAGE);
+      document.getElementById("apiKeyInput").value = "";
+      updateAuthStatus();
+      refresh();
+    });
+
     // buduje query string z formularza filtrów dla GET /alerts (F13)
     function buildAlertsQuery() {
       const params = new URLSearchParams();
@@ -241,10 +295,10 @@
       }
       try {
         const [alertRes, flowsRes] = await Promise.all([
-          fetch(`/alerts/${encodeURIComponent(detectionId)}`),
-          fetch(`/alerts/${encodeURIComponent(detectionId)}/flows?limit=100`),
+          apiFetch(`/alerts/${encodeURIComponent(detectionId)}`),
+          apiFetch(`/alerts/${encodeURIComponent(detectionId)}/flows?limit=100`),
         ]);
-        if (!alertRes.ok) throw new Error(`HTTP ${alertRes.status}`);
+        if (!alertRes.ok) throw new Error(formatHttpError(alertRes));
         const alert = await alertRes.json();
         renderAlertDetails(alert);
         if (flowsRes.ok) {
@@ -344,8 +398,8 @@
 
     async function loadAlertsOnly() {
       try {
-        const alertsRes = await fetch(`/alerts?${buildAlertsQuery()}`);
-        if (!alertsRes.ok) throw new Error(`HTTP ${alertsRes.status}`);
+        const alertsRes = await apiFetch(`/alerts?${buildAlertsQuery()}`);
+        if (!alertsRes.ok) throw new Error(formatHttpError(alertsRes));
         renderAlerts((await alertsRes.json()).alerts);
         document.getElementById("error").textContent = "";
       } catch (e) {
@@ -365,8 +419,8 @@
 
     async function refresh() {
       try {
-        const res = await fetch("/traffic/current");
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const res = await apiFetch("/traffic/current");
+        if (!res.ok) throw new Error(formatHttpError(res));
         const stats = await res.json();
 
         for (const key of ["flows", "packets_per_s", "bytes_per_s", "unique_destinations"]) {
@@ -390,8 +444,8 @@
         typeChart.update();
         severityChart.update();
 
-        const alertsRes = await fetch(`/alerts?${buildAlertsQuery()}`);
-        if (!alertsRes.ok) throw new Error(`HTTP ${alertsRes.status}`);
+        const alertsRes = await apiFetch(`/alerts?${buildAlertsQuery()}`);
+        if (!alertsRes.ok) throw new Error(formatHttpError(alertsRes));
         renderAlerts((await alertsRes.json()).alerts);
 
         document.getElementById("updated").textContent = now;
