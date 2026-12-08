@@ -96,3 +96,21 @@ def test_traffic_stats_from_last_60_s():
 
 def test_traffic_stats_empty_database():
     assert database.get_traffic_stats()["flows"] == 0
+
+def test_get_flows_for_alert():
+    database.save_flows([
+        mk_flow("f1", 1002.0, packets=5),
+        mk_flow("f2", 1000.0, packets=2),
+        mk_flow("f3", 1005.0, packets=9),
+    ])
+    database.save_alerts([
+        mk_alert("det_0001", "2026-11-10T10:00:00+00:00", flow_ids=["f1", "f2"]),
+    ])
+    res = database.get_flows_for_alert("det_0001")
+    assert res["total_flow_ids"] == 2
+    assert res["count"] == 2
+    assert [f["flow_id"] for f in res["flows"]] == ["f2", "f1"]  # posortowane po start_timestamp
+
+
+def test_get_flows_for_missing_alert():
+    assert database.get_flows_for_alert("nonexistent_id") is None

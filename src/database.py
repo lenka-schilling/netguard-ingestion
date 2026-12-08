@@ -80,6 +80,23 @@ class FlowRecord(Base):
     byte_count = Column(Integer, nullable=False)
     tcp_flags = Column(String, nullable=True)
 
+    def to_dict(self) -> dict:
+        return {
+            "flow_id": self.flow_id,
+            "ingested_at": self.ingested_at,
+            "start_timestamp": self.start_timestamp,
+            "end_timestamp": self.end_timestamp,
+            "duration": self.duration,
+            "src_ip": self.src_ip,
+            "dst_ip": self.dst_ip,
+            "src_port": self.src_port,
+            "dst_port": self.dst_port,
+            "protocol": self.protocol,
+            "packet_count": self.packet_count,
+            "byte_count": self.byte_count,
+            "tcp_flags": self.tcp_flags,
+        }
+
 
 class ConfigRecord(Base):
     """Defines the 'configuration' table (detection configuration used for a run)."""
@@ -284,6 +301,36 @@ def get_alert_by_id(detection_id: str) -> Optional[dict]:
         record = session.query(AlertRecord).filter(AlertRecord.detection_id == detection_id).first()
         return record.to_dict() if record else None
 
+def get_flows_for_alert(detection_id: str, limit: int = 100) -> Optional[dict]:
+    """Fetches flows linked to a specific alert via its stored flow_ids (F15 traceability)."""
+    init_db()
+    with SessionLocal() as session:
+        alert = session.query(AlertRecord).filter(AlertRecord.detection_id == detection_id).first()
+        if not alert:
+            return None
+
+        flow_ids = list(alert.flow_ids or [])
+        if not flow_ids:
+            return {
+                "detection_id": detection_id,
+                "total_flow_ids": 0,
+                "count": 0,
+                "flows": [],
+            }
+
+        records = (
+            session.query(FlowRecord)
+            .filter(FlowRecord.flow_id.in_(flow_ids[:500]))
+            .order_by(FlowRecord.start_timestamp.asc())
+            .limit(limit)
+            .all()
+        )
+        return {
+            "detection_id": detection_id,
+            "total_flow_ids": len(flow_ids),
+            "count": len(records),
+            "flows": [r.to_dict() for r in records],
+        }
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)

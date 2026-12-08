@@ -11,7 +11,7 @@ from typing import Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, Path as FastAPIPath, Query, Request, status
 from fastapi.responses import FileResponse, JSONResponse
 
-from src.database import get_alert_by_id, get_alerts, get_traffic_stats, init_db
+from src.database import get_alert_by_id, get_alerts, get_flows_for_alert, get_traffic_stats, init_db
 from src.messages import DetectionType, Severity
 
 DASHBOARD_PATH = Path(__file__).resolve().parent / "dashboard.html"
@@ -184,7 +184,7 @@ def root():
     return {
         "service": "NetGuard API",
         "status": "running",
-        "endpoints": ["/alerts", "/alerts/{detection_id}", "/traffic/current", "/admin/status", "/dashboard", "/docs"],
+        "endpoints": ["/alerts", "/alerts/{detection_id}", "/alerts/{detection_id}/flows", "/traffic/current", "/admin/status", "/dashboard", "/docs"],
     }
 
 
@@ -275,6 +275,23 @@ def single_alert(
     if not alert:
         raise HTTPException(status_code=404, detail=f"Alert '{detection_id}' not found")
     return alert
+
+@app.get("/alerts/{detection_id}/flows")
+def alert_flows(
+    detection_id: str = FastAPIPath(..., min_length=8, max_length=128, pattern=r"^[a-fA-F0-9_-]+$"),
+    limit: int = Query(
+        default=100,
+        ge=1,
+        le=500,
+        description="Maximum number of linked flows to return",
+    ),
+    _role: str = Depends(_require_user_auth),
+):
+    """Returns flows linked to a specific alert (F15 traceability)."""
+    result = get_flows_for_alert(detection_id, limit=limit)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Alert '{detection_id}' not found")
+    return result
 
 @app.get("/admin/status")
 def admin_status(request: Request, _role: str = Depends(_require_admin_auth)):

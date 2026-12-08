@@ -133,6 +133,25 @@
         <thead><tr><th>Feature / Parameter</th><th>Value</th></tr></thead>
         <tbody id="detailFeatures"></tbody>
       </table>
+      <h3>Linked flows (<span id="detailFlowsCount">0</span>)</h3>
+      <p id="detailFlowsNote" class="muted"></p>
+      <table>
+        <thead>
+          <tr>
+            <th>Start (local)</th>
+            <th>Source</th>
+            <th>Destination</th>
+            <th>Protocol</th>
+            <th>Packets</th>
+            <th>Bytes</th>
+            <th>Duration (s)</th>
+            <th>TCP flags</th>
+          </tr>
+        </thead>
+        <tbody id="detailFlows">
+          <tr><td colspan="8" class="muted">No linked flows</td></tr>
+        </tbody>
+      </table>
     </div>
   </section>
 
@@ -214,19 +233,62 @@
       }
     }
 
-    // pobiera szczegóły wybranego alertu z GET /alerts/{detection_id} (F12, UC02)
+    // pobiera szczegóły wybranego alertu i powiązane flowy (F12, F15, UC02)
     async function selectAlert(detectionId) {
       selectedAlertId = detectionId;
       for (const tr of document.querySelectorAll("#alertRows tr")) {
         tr.classList.toggle("selected", tr.dataset.id === detectionId);
       }
       try {
-        const res = await fetch(`/alerts/${encodeURIComponent(detectionId)}`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const alert = await res.json();
+        const [alertRes, flowsRes] = await Promise.all([
+          fetch(`/alerts/${encodeURIComponent(detectionId)}`),
+          fetch(`/alerts/${encodeURIComponent(detectionId)}/flows?limit=100`),
+        ]);
+        if (!alertRes.ok) throw new Error(`HTTP ${alertRes.status}`);
+        const alert = await alertRes.json();
         renderAlertDetails(alert);
+        if (flowsRes.ok) {
+          renderAlertFlows(await flowsRes.json());
+        } else {
+          renderAlertFlows({ count: 0, total_flow_ids: 0, flows: [] });
+        }
       } catch (e) {
         document.getElementById("error").textContent = `Cannot load alert details: ${e.message}`;
+      }
+    }
+
+    function renderAlertFlows(data) {
+      const flows = data.flows || [];
+      const total = data.total_flow_ids ?? flows.length;
+      document.getElementById("detailFlowsCount").textContent =
+        total > flows.length ? `${flows.length} of ${total}` : String(flows.length);
+
+      const note = document.getElementById("detailFlowsNote");
+      if (!flows.length) {
+        note.textContent = total > 0
+          ? "Alert references flow IDs, but matching flow records were not found in the database."
+          : "No flow IDs were recorded for this alert.";
+      } else if (total > flows.length) {
+        note.textContent = `Showing first ${flows.length} of ${total} linked flows (ordered by start time).`;
+      } else {
+        note.textContent = "";
+      }
+
+      const body = document.getElementById("detailFlows");
+      body.replaceChildren();
+      if (!flows.length) {
+        body.innerHTML = '<tr><td colspan="8" class="muted">No linked flows</td></tr>';
+        return;
+      }
+      for (const f of flows) {
+        const row = body.insertRow();
+        const startStr = new Date(f.start_timestamp * 1000).toLocaleString("en-GB");
+        const src = `${f.src_ip}:${f.src_port}`;
+        const dst = `${f.dst_ip}:${f.dst_port}`;
+        const dur = typeof f.duration === "number" ? f.duration.toFixed(3) : "–";
+        for (const value of [startStr, src, dst, f.protocol, f.packet_count, f.byte_count, dur, f.tcp_flags || "–"]) {
+          row.insertCell().textContent = value;
+        }
       }
     }
 
