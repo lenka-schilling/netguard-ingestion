@@ -34,8 +34,8 @@ class AlertRecord(Base):
     source = Column(String, nullable=True, index=True)
     destination = Column(String, nullable=True, index=True)
     time_window_s = Column(Integer, nullable=False)
-    window_start = Column(Float, nullable=False)
-    window_end = Column(Float, nullable=False)
+    window_start = Column(Float, nullable=False, index=True)
+    window_end = Column(Float, nullable=False, index=True)
     method = Column(String, nullable=False)
     feature_values = Column(JSON, nullable=False)
     explanation = Column(Text, nullable=False)
@@ -223,11 +223,11 @@ def get_alerts(
     with SessionLocal() as session:
         query = session.query(AlertRecord)
 
-        # timestamps are stored as UTC ISO strings, so they can be compared as text
+        # filter by event time interval [window_start, window_end] overlapping [start, end]
         if start:
-            query = query.filter(AlertRecord.timestamp >= _iso_utc(start))
+            query = query.filter(AlertRecord.window_end >= _epoch_utc(start))
         if end:
-            query = query.filter(AlertRecord.timestamp <= _iso_utc(end))
+            query = query.filter(AlertRecord.window_start <= _epoch_utc(end))
         if severity:
             query = query.filter(AlertRecord.severity == severity.upper())
         if alert_type:
@@ -237,13 +237,13 @@ def get_alerts(
         if destination:
             query = query.filter(AlertRecord.destination == destination)
 
-        records = query.order_by(AlertRecord.timestamp.desc()).limit(limit).all()
+        records = query.order_by(AlertRecord.window_end.desc(), AlertRecord.timestamp.desc()).limit(limit).all()
         return [r.to_dict() for r in records]
 
 
-def _iso_utc(dt: datetime) -> str:
+def _epoch_utc(dt: datetime) -> float:
     # a datetime without a timezone is treated as UTC
-    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(timezone.utc).isoformat()
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(timezone.utc).timestamp()
 
 
 TRAFFIC_WINDOW_S = 60

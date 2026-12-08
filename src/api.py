@@ -225,11 +225,11 @@ def list_alerts(
     ),
     start: Optional[datetime] = Query(
         default=None,
-        description="Only alerts created at or after this time (ISO 8601, UTC if no timezone)",
+        description="Only alerts whose event activity overlaps or occurs at/after this time (ISO 8601, UTC if no timezone)",
     ),
     end: Optional[datetime] = Query(
         default=None,
-        description="Only alerts created at or before this time (ISO 8601, UTC if no timezone)",
+        description="Only alerts whose event activity overlaps or occurs at/before this time (ISO 8601, UTC if no timezone)",
     ),
 ):
     """Returns stored alert history, optionally filtered by query parameters."""
