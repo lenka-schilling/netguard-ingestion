@@ -1,4 +1,6 @@
-from src.evaluation import evaluate_detections, run_evaluation
+import json
+
+from src.evaluation import evaluate_detections, main, run_evaluation
 from src.messages import DetectionResults
 
 
@@ -9,6 +11,7 @@ def _alert(
     w_end: float,
     source=None,
     destination=None,
+    method="rule",
     latency_ms=12.0,
 ):
     return DetectionResults(
@@ -22,7 +25,7 @@ def _alert(
         time_window_s=10,
         window_start=w_start,
         window_end=w_end,
-        method="rule",
+        method=method,
         feature_values={"x": 10.0},
         explanation="test",
         latency_ms=latency_ms,
@@ -76,11 +79,8 @@ def test_perfect_detection_metrics():
 def test_missed_episode_and_false_positive():
     gt = _sample_ground_truth()
     alerts = [
-        # trafiony port_scan
         _alert("aaaa1111", "PORT_SCAN", 20.0, 30.0, source="198.51.100.23", destination="10.10.0.10"),
-        # fałszywy alarm w normalnym oknie (zły IP)
         _alert("cccc3333", "PORT_SCAN", 40.0, 50.0, source="10.10.1.15", destination="10.10.0.10"),
-        # fałszywy alarm podczas epizodu DoS (zły typ ataku)
         _alert("dddd4444", "BRUTE_FORCE", 60.0, 70.0, source="10.10.1.12", destination="10.10.0.11"),
     ]
     res = evaluate_detections(alerts, gt, window_s=10.0)
@@ -88,7 +88,7 @@ def test_missed_episode_and_false_positive():
     assert res["counts"]["fn_episodes"] == 1
     assert res["counts"]["tp_alerts"] == 1
     assert res["counts"]["fp_alerts"] == 2
-    assert res["counts"]["tn_windows"] == 7  # 8 normalnych okien minus 1 okno z FP (40-50)
+    assert res["counts"]["tn_windows"] == 7
     assert res["metrics"]["precision"] == round(1 / 3, 4)
     assert res["metrics"]["recall"] == 0.5
     assert res["metrics"]["fnr"] == 0.5
@@ -103,7 +103,28 @@ def test_normal_only_measures_fpr():
     assert res["metrics"]["recall"] is None
     assert res["metrics"]["fnr"] is None
     assert res["metrics"]["precision"] == 0.0
-    assert res["metrics"]["fpr"] == 0.1  # 1 FP / (1 FP + 9 czystych okien)
+    assert res["metrics"]["fpr"] == 0.1
+
+
+def test_latency_percentiles_and_method_filter():
+    gt = _sample_ground_truth()
+    alerts = [
+        _alert("1111aaaa", "PORT_SCAN", 20.0, 30.0, source="198.51.100.23", method="rule", latency_ms=10.0),
+        _alert("2222bbbb", "DOS_LIKE", 60.0, 70.0, destination="10.10.0.11", method="rule+zscore", latency_ms=20.0),
+        _alert("3333cccc", "BRUTE_FORCE", 80.0, 90.0, source="10.10.1.12", method="zscore", latency_ms=30.0),
+        _alert("4444dddd", "BRUTE_FORCE", 80.0, 90.0, source="10.10.1.13", method="zscore", latency_ms=40.0),
+        _alert("5555eeee", "BRUTE_FORCE", 80.0, 90.0, source="10.10.1.14", method="zscore", latency_ms=50.0),
+    ]
+    all_res = evaluate_detections(alerts, gt, method="all")
+    assert all_res["latency"]["p50_ms"] == 30.0
+    assert all_res["latency"]["p90_ms"] == 46.0
+    assert all_res["latency"]["p95_ms"] == 48.0
+    assert all_res["latency"]["p99_ms"] == 49.6
+
+    z_res = evaluate_detections(alerts, gt, method="zscore")
+    assert z_res["counts"]["alerts_total"] == 4
+    assert z_res["counts"]["tp_alerts"] == 1
+    assert z_res["counts"]["fp_alerts"] == 3
 
 
 def test_end_to_end_evaluation_detects_port_scan():
@@ -113,3 +134,14 @@ def test_end_to_end_evaluation_detects_port_scan():
     assert report["counts"]["episodes_total"] == 1
     assert report["counts"]["tp_episodes"] == 1
     assert report["metrics"]["recall"] == 1.0
+
+
+def test_cli_main_writes_report_and_prints_summary(tmp_path, capsys):
+    out_file = tmp_path / "eval_out.json"
+    main(["--scenario", "port_scan", "--rate", "10", "--duration", "30", "--seed", "42", "--output", str(out_file)])
+    captured = capsys.readouterr().out
+    assert "NetGuard Evaluation Report" in captured
+    assert "p90=" in captured and "p99=" in captured
+    saved = json.loads(out_file.read_text(encoding="utf-8"))
+    assert saved["run"]["method"] == "all"
+    assert saved["counts"]["tp_episodes"] == 1

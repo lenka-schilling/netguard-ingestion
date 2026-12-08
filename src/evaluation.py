@@ -2,10 +2,11 @@
 
 Uruchamia symulator ruchu z zapisanym ground truth, przepuszcza flowy przez
 pipeline detekcji i liczy metryki: Precision, Recall, F1, FPR, FNR,
-przepustowość (flows/s) oraz latencję detekcji (p50/p95/max ms).
+przepustowość (flows/s) oraz latencję detekcji (p50/p90/p95/p99/max ms).
 
 Przykład użycia:
     python -m src.evaluation --scenario all --rate 50 --seed 42
+    python -m src.evaluation --scenario all --method zscore --rate 50 --seed 42
     python -m src.evaluation --normal-only --rate 50 --duration 120 --seed 42
 """
 import argparse
@@ -110,14 +111,22 @@ def _normal_windows(start_time: float, end_time: float, episodes: list[dict], wi
     return windows
 
 
+def _matches_method(alert: dict, method: str) -> bool:
+    if method == "all":
+        return True
+    methods = str(alert.get("method") or "").split("+")
+    return method in methods
+
+
 def evaluate_detections(
     alerts: Iterable[Any],
     ground_truth: dict,
     window_s: float = 10.0,
     tolerance_s: float = 1.0,
+    method: str = "all",
 ) -> dict:
     """Liczy metryki detekcji (Precision, Recall, F1, FPR, FNR) oraz rozbicie per scenariusz."""
-    alert_dicts = [_to_dict(a) for a in alerts]
+    alert_dicts = [a for a in (_to_dict(item) for item in alerts) if _matches_method(a, method)]
     episodes = list(ground_truth.get("episodes") or [])
 
     matched_episode_ids: set[str] = set()
@@ -199,7 +208,9 @@ def evaluate_detections(
         "min_ms": round(min(latencies), 2) if latencies else None,
         "avg_ms": round(sum(latencies) / len(latencies), 2) if latencies else None,
         "p50_ms": _percentile(latencies, 0.50),
+        "p90_ms": _percentile(latencies, 0.90),
         "p95_ms": _percentile(latencies, 0.95),
+        "p99_ms": _percentile(latencies, 0.99),
         "max_ms": round(max(latencies), 2) if latencies else None,
     }
 
@@ -255,6 +266,7 @@ def run_evaluation(
     anomaly_scale: float = 1.0,
     seed: Optional[int] = 42,
     window_s: float = 10.0,
+    method: str = "all",
     config: Optional[Config] = None,
 ) -> dict:
     """Uruchamia pełną symulację + pipeline detekcji i zwraca raport ewaluacyjny."""
@@ -276,10 +288,11 @@ def run_evaluation(
     alerts = run_flows(flows, config=cfg)
     pipe_elapsed = time.perf_counter() - pipe_start
 
-    evaluation = evaluate_detections(alerts, gt, window_s=window_s)
+    evaluation = evaluate_detections(alerts, gt, window_s=window_s, method=method)
     evaluation["run"] = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "scenarios": scenarios,
+        "method": method,
         "rate_flows_per_s": rate,
         "duration_s": sim.duration,
         "anomaly_scale": anomaly_scale,
@@ -310,6 +323,7 @@ def print_report(report: dict) -> None:
     print("\n=== NetGuard Evaluation Report ===")
     print(
         f"Scenarios: {', '.join(report['run']['scenarios']) or 'normal-only'} | "
+        f"Method: {report['run'].get('method', 'all')} | "
         f"Rate: {report['run']['rate_flows_per_s']} flows/s | Seed: {report['run']['seed']}"
     )
     print(
@@ -343,7 +357,8 @@ def print_report(report: dict) -> None:
         print(
             f"\n--- Latency (n={lat['count']}) ---\n"
             f"min={lat['min_ms']} ms | avg={lat['avg_ms']} ms | "
-            f"p50={lat['p50_ms']} ms | p95={lat['p95_ms']} ms | max={lat['max_ms']} ms"
+            f"p50={lat['p50_ms']} ms | p90={lat['p90_ms']} ms | "
+            f"p95={lat['p95_ms']} ms | p99={lat['p99_ms']} ms | max={lat['max_ms']} ms"
         )
     print()
 
@@ -358,6 +373,12 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         help="Scenarios to run (default: all, unless --normal-only is set).",
     )
     parser.add_argument("--normal-only", action="store_true", help="Run only normal traffic (to measure FPR).")
+    parser.add_argument(
+        "--method",
+        default="all",
+        choices=["all", "rule", "zscore"],
+        help="Filter evaluated detections by detection method (default: all).",
+    )
     parser.add_argument("--rate", type=float, default=50.0, help="Normal traffic rate in flows/s (default: 50).")
     parser.add_argument("--duration", type=float, default=60.0, help="Base simulated duration in s (default: 60).")
     parser.add_argument("--anomaly-scale", type=float, default=1.0, help="Scenario rate multiplier (default: 1.0).")
@@ -387,6 +408,7 @@ def main(argv: Optional[list[str]] = None) -> None:
         anomaly_scale=args.anomaly_scale,
         seed=args.seed,
         window_s=args.window_s,
+        method=args.method,
     )
     print_report(report)
 
