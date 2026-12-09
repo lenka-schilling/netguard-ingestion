@@ -17,35 +17,47 @@ detection:
       ports: [21, 22, 23, 3389]
     abnormal:
       windows: [10, 60]
-      multiplier: 3.0
+      multiplier: 4.0
       baseline:                    #profil zrodla; wyliczono z: normal_1h.pcap
-        connections:      {10: 233.941, 60: 523.254}
-        unique_dst_addrs: {10: 85.1, 60: 168.081}
-        new_conn_rate:    {10: 23.394, 60: 8.721}
-        packets_per_s:    {10: 1555.51, 60: 1091.82}
-        bytes_per_s:      {10: 83993.3, 60: 58889.9}
+        connections:      {10: 66.924, 60: 176.637}
+        unique_dst_addrs: {10: 15.1, 60: 25}
+        new_conn_rate:    {10: 6.102, 60: 2.318}
+        packets_per_s:    {10: 170.72, 60: 94.659}
+        bytes_per_s:      {10: 9202.08, 60: 5109.25}
       min_values:
         connections: 20
         unique_dst_addrs: 10
         new_conn_rate: 2.0
-        packets_per_s: 150000
+        packets_per_s: 5000
         bytes_per_s: 10500000
       groups:                   #hosty o innej normie (wyliczone przez scripts.build_baseline)
         high_volume_x24:
-          hosts: ["147.32.84.118", "147.32.84.229"]
+          hosts: ["147.32.84.118", "147.32.85.114", "147.32.85.7", "147.32.86.134", "147.32.86.140", "147.32.86.179", "147.32.86.187", "147.32.86.51"]
           enabled: true
           multiplier: 24
         high_volume_x12:
-          hosts: ["147.32.84.59"]
+          hosts: ["147.32.84.123", "147.32.84.164", "147.32.85.23", "147.32.86.122", "147.32.86.168", "147.32.86.58", "147.32.87.252"]
           enabled: true
           multiplier: 12
+        high_volume_x384:
+          hosts: ["147.32.84.138", "147.32.84.229"]
+          enabled: true
+          multiplier: 384
+        high_volume_x192:
+          hosts: ["147.32.84.59"]
+          enabled: true
+          multiplier: 192
         high_volume_x48:
-          hosts: ["147.32.86.194"]
+          hosts: ["147.32.85.124", "147.32.85.26", "147.32.86.208"]
           enabled: true
           multiplier: 48
+        high_volume_x96:
+          hosts: ["147.32.86.194"]
+          enabled: true
+          multiplier: 96
   ml:
     windows: [10]
-    z_score_threshold: 15.0
+    z_score_threshold: 25.0
     alpha: 0.05
     min_samples: 30
     min_sigma: 5.0

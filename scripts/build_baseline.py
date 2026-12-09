@@ -83,7 +83,7 @@ def load_flows(path: str) -> list:
             flows = [json.loads(line) for line in f if line.strip()]
     if not flows:
         raise SystemExit(f"No flows found in {path}")
-    flows.sort(key=lambda f: f["start_timestamp"])
+    flows.sort(key=lambda f: f.get("end_timestamp", f["start_timestamp"]))
     return flows
 
 def select_flows(flows: list, exclude: set) -> list:
