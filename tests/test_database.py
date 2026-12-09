@@ -51,13 +51,30 @@ def test_config_is_saved():
     ({"start": datetime(2026, 11, 11), "severity": "low"}, ["d3"]),
 ])
 def test_time_filter(filters, expected):
+    t1 = datetime(2026, 11, 10, 10, 0, tzinfo=timezone.utc).timestamp()
+    t2 = datetime(2026, 11, 11, 10, 0, tzinfo=timezone.utc).timestamp()
+    t3 = datetime(2026, 11, 12, 10, 0, tzinfo=timezone.utc).timestamp()
+    # celowo późniejszy, wspólny czas utworzenia — symulacja replayu starego PCAP-a
+    created = "2026-12-08T12:00:00+00:00"
     database.save_alerts([
-        mk_alert("d1", "2026-11-10T10:00:00+00:00"),
-        mk_alert("d2", "2026-11-11T10:00:00+00:00", severity="CRITICAL"),
-        mk_alert("d3", "2026-11-12T10:00:00+00:00", severity="LOW"),
+        mk_alert("d1", created, window_start=t1, window_end=t1 + 10),
+        mk_alert("d2", created, window_start=t2, window_end=t2 + 10, severity="CRITICAL"),
+        mk_alert("d3", created, window_start=t3, window_end=t3 + 10, severity="LOW"),
     ])
     assert [a["detection_id"] for a in database.get_alerts(**filters)] == expected
 
+
+def test_time_filter_matches_overlapping_event_window():
+    # alert trwa 10:00:00 - 10:00:30, filtr pyta o 10:00:15 - 10:00:20
+    start_ts = datetime(2026, 11, 11, 10, 0, 0, tzinfo=timezone.utc).timestamp()
+    database.save_alerts([
+        mk_alert("d_overlap", "2026-12-08T12:00:00+00:00", window_start=start_ts, window_end=start_ts + 30),
+    ])
+    res = database.get_alerts(
+        start=datetime(2026, 11, 11, 10, 0, 15, tzinfo=timezone.utc),
+        end=datetime(2026, 11, 11, 10, 0, 20, tzinfo=timezone.utc),
+    )
+    assert [a["detection_id"] for a in res] == ["d_overlap"]
 
 def test_traffic_stats_from_last_60_s():
     database.save_flows([
@@ -79,3 +96,21 @@ def test_traffic_stats_from_last_60_s():
 
 def test_traffic_stats_empty_database():
     assert database.get_traffic_stats()["flows"] == 0
+
+def test_get_flows_for_alert():
+    database.save_flows([
+        mk_flow("f1", 1002.0, packets=5),
+        mk_flow("f2", 1000.0, packets=2),
+        mk_flow("f3", 1005.0, packets=9),
+    ])
+    database.save_alerts([
+        mk_alert("det_0001", "2026-11-10T10:00:00+00:00", flow_ids=["f1", "f2"]),
+    ])
+    res = database.get_flows_for_alert("det_0001")
+    assert res["total_flow_ids"] == 2
+    assert res["count"] == 2
+    assert [f["flow_id"] for f in res["flows"]] == ["f2", "f1"]  # posortowane po start_timestamp
+
+
+def test_get_flows_for_missing_alert():
+    assert database.get_flows_for_alert("nonexistent_id") is None
